@@ -17,31 +17,32 @@ pub fn render(s: &Session, cfg: &Config, embed: &Embed, scale: f64) -> Result<Ve
     tab.activate()?;
     set_viewport(tab, 1.0)?;
     let trade = match (&embed.share, &embed.trade_ad) {
-        (Some(code), _) => trade_card(tab, code)?,
-        (None, Some(id)) => trade_ad_card(tab, id)?,
+        (Some(code), _) => trade_card(&s.api_tab, code)?,
+        (None, Some(id)) => trade_ad_card(&s.api_tab, id)?,
         (None, None) => String::new(),
     };
     if !trade.is_empty() {
         return render_trade(s, &trade, scale);
     }
-    let (card, title) = {
-        let (card, background) = match (&embed.user, &embed.theme) {
-            (Some(id), _) => (profile_card(tab, id)?, None),
-            (None, Some(code)) => theme_card(tab, code)?,
-            (None, None) => (String::new(), None),
-        };
-        (card, screenshot_route(s, cfg, embed, background.as_deref())?)
+    let (card, background) = match (&embed.user, &embed.theme) {
+        (Some(id), _) => (profile_card(&s.api_tab, id)?, None),
+        (None, Some(code)) => theme_card(&s.api_tab, code)?,
+        (None, None) => (String::new(), None),
     };
+    let (title, shot) = screenshot_route(s, cfg, embed, background.as_deref())?;
 
     let html = TEMPLATE
         .replace("{title}", &escape(&title))
         .replace("{subtitle}", &escape(&embed.subtitle))
         .replace("/* {css} */", &embed.css)
         .replace("<!-- {card} -->", &card)
-        .replace("{seed}", &seed(&embed.route).to_string());
+        .replace("{seed}", &seed(&embed.route).to_string())
+        .replace("src=\"shot.png\"", &format!("src=\"{shot}\""));
     fs::write(s.tmp.join("embed.html"), html)?;
     fs::write(s.tmp.join("jbwingdings.ttf"), VEHICLE_FONT)?;
 
+    let tab = &s.embed_tab;
+    tab.activate()?;
     set_viewport(tab, scale)?;
     anyhow::ensure!(goto(tab, &format!("file:///{}", s.tmp.join("embed.html").display()))?, "template didn't load");
     tab.evaluate("Promise.all([window.layoutDone, document.fonts.ready]).then(() => true)", true).context("loading fonts")?;
@@ -49,7 +50,7 @@ pub fn render(s: &Session, cfg: &Config, embed: &Embed, scale: f64) -> Result<Ve
 }
 
 pub fn warm(s: &Session) -> Result<()> {
-    open_api(&s.tab)?;
+    open_api(&s.api_tab)?;
     load_trade_template(s)
 }
 
@@ -85,7 +86,7 @@ fn render_trade(s: &Session, trade: &str, scale: f64) -> Result<Vec<u8>> {
     tab.capture_screenshot(CaptureScreenshotFormatOption::Png, None, None, true).context("screenshotting trade")
 }
 
-fn screenshot_route(s: &Session, cfg: &Config, embed: &Embed, background: Option<&str>) -> Result<String> {
+fn screenshot_route(s: &Session, cfg: &Config, embed: &Embed, background: Option<&str>) -> Result<(String, &'static str)> {
     let tab = &s.tab;
     if !goto(tab, &format!("{}{}", cfg.base_url, embed.route))? {
         eprintln!("  warning: {} didn't finish loading, continuing", embed.route);
@@ -104,8 +105,9 @@ fn screenshot_route(s: &Session, cfg: &Config, embed: &Embed, background: Option
             serde_json::to_string(url)?
         ), true)?;
     }
-    fs::write(s.tmp.join("shot.png"), screenshot_page(s, embed.transparent)?)?;
-    Ok(title)
+    let shot = if embed.transparent { "shot.png" } else { "shot.jpg" };
+    fs::write(s.tmp.join(shot), screenshot_page(s, embed.transparent)?)?;
+    Ok((title, shot))
 }
 
 fn seed(route: &str) -> u32 {
@@ -151,7 +153,12 @@ fn screenshot_page(s: &Session, transparent: bool) -> Result<Vec<u8>> {
     if transparent {
         background(Some(RGBA { r: 0, g: 0, b: 0, a: Some(0.0) }))?;
     }
-    let shot = s.tab.capture_screenshot(CaptureScreenshotFormatOption::Png, None, None, true).context("screenshotting page");
+    let shot = if transparent {
+        s.tab.capture_screenshot(CaptureScreenshotFormatOption::Png, None, None, true)
+    } else {
+        s.tab.capture_screenshot(CaptureScreenshotFormatOption::Jpeg, Some(92), None, true)
+    }
+    .context("screenshotting page");
     if transparent {
         background(None)?;
     }

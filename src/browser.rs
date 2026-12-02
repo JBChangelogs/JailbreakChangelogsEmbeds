@@ -7,12 +7,28 @@ use std::{
 };
 
 use anyhow::Result;
-use headless_chrome::{protocol::cdp::Emulation, Browser, LaunchOptions, Tab};
+use headless_chrome::{
+    protocol::cdp::{Emulation, Network},
+    Browser, LaunchOptions, Tab,
+};
+
+const BLOCKED: &[&str] = &[
+    "*nitropay.com*",
+    "*nitrocnct.com*",
+    "*privacymanager.io*",
+    "*btloader.com*",
+    "*doubleclick.net*",
+    "*amazon-adsystem.com*",
+    "*scorecardresearch.com*",
+    "*cloudflareinsights.com*",
+];
 
 pub struct Session {
     _browser: Browser,
     pub tab: Arc<Tab>,
     pub trade_tab: Arc<Tab>,
+    pub api_tab: Arc<Tab>,
+    pub embed_tab: Arc<Tab>,
     pub tmp: PathBuf,
 }
 
@@ -30,13 +46,25 @@ impl Session {
         tab.set_default_timeout(Duration::from_secs(60));
         let trade_tab = browser.new_tab()?;
         trade_tab.set_default_timeout(Duration::from_secs(60));
+        let api_tab = browser.new_tab()?;
+        api_tab.set_default_timeout(Duration::from_secs(60));
+        let embed_tab = browser.new_tab()?;
+        embed_tab.set_default_timeout(Duration::from_secs(60));
+        tab.call_method(Network::Enable {
+            max_total_buffer_size: None,
+            max_resource_buffer_size: None,
+            max_post_data_size: None,
+            report_direct_socket_traffic: None,
+            enable_durable_messages: None,
+        })?;
+        tab.call_method(Network::SetBlockedURLs { urls: BLOCKED.iter().map(|u| u.to_string()).collect() })?;
         tab.call_method(Emulation::SetEmulatedMedia {
             media: None,
             features: Some(vec![Emulation::MediaFeature { name: "prefers-color-scheme".into(), value: "dark".into() }]),
         })?;
         let tmp = std::env::temp_dir().join(format!("embedgen-{worker}"));
         fs::create_dir_all(&tmp)?;
-        Ok(Self { _browser: browser, tab, trade_tab, tmp })
+        Ok(Self { _browser: browser, tab, trade_tab, api_tab, embed_tab, tmp })
     }
 }
 
