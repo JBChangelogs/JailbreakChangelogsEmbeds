@@ -23,12 +23,12 @@ pub fn render(s: &Session, cfg: &Config, embed: &Embed, scale: f64) -> Result<Ve
     let (card, title) = if !trade.is_empty() {
         (trade, embed.title.clone())
     } else {
-        let card = match (&embed.user, &embed.theme) {
-            (Some(id), _) => profile_card(tab, id)?,
+        let (card, background) = match (&embed.user, &embed.theme) {
+            (Some(id), _) => (profile_card(tab, id)?, None),
             (None, Some(code)) => theme_card(tab, code)?,
-            (None, None) => String::new(),
+            (None, None) => (String::new(), None),
         };
-        (card, screenshot_route(s, cfg, embed)?)
+        (card, screenshot_route(s, cfg, embed, background.as_deref())?)
     };
 
     let html = TEMPLATE
@@ -46,7 +46,7 @@ pub fn render(s: &Session, cfg: &Config, embed: &Embed, scale: f64) -> Result<Ve
     tab.capture_screenshot(CaptureScreenshotFormatOption::Png, None, None, true).context("screenshotting template")
 }
 
-fn screenshot_route(s: &Session, cfg: &Config, embed: &Embed) -> Result<String> {
+fn screenshot_route(s: &Session, cfg: &Config, embed: &Embed, background: Option<&str>) -> Result<String> {
     let tab = &s.tab;
     if !goto(tab, &format!("{}{}", cfg.base_url, embed.route))? {
         eprintln!("  warning: {} didn't finish loading, continuing", embed.route);
@@ -59,6 +59,12 @@ fn screenshot_route(s: &Session, cfg: &Config, embed: &Embed) -> Result<String> 
 
     let title = if embed.title.is_empty() { page_title(s, cfg)? } else { embed.title.clone() };
     clean_page(s, cfg)?;
+    if let Some(url) = background {
+        tab.evaluate(&format!(
+            "Promise.all([...document.querySelectorAll('img[src*=\"/assets/backgrounds/\"]')].map(i => {{ i.removeAttribute('srcset'); i.src = {}; return i.decode().catch(() => {{}}) }})).then(() => true)",
+            serde_json::to_string(url)?
+        ), true)?;
+    }
     fs::write(s.tmp.join("shot.png"), screenshot_page(s, embed.transparent)?)?;
     Ok(title)
 }

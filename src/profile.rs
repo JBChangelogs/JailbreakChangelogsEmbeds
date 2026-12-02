@@ -30,8 +30,8 @@ fn display_name(u: &Value) -> Option<&str> {
     field("global_name").or_else(|| field("username"))
 }
 
-pub fn theme_card(tab: &Tab, code: &str) -> Result<String> {
-    let Some(t) = api(tab, &format!("/v2/themes/shared/{code}"))? else { return Ok(String::new()) };
+pub fn theme_card(tab: &Tab, code: &str) -> Result<(String, Option<String>)> {
+    let Some(t) = api(tab, &format!("/v2/themes/shared/{code}"))? else { return Ok((String::new(), None)) };
     let var = |k: &str, fallback: &str| css_value(t["vars"][k].as_str().unwrap_or_default()).unwrap_or(fallback).to_string();
     let (bg, accent) = (var("--color-primary-bg", "#101014"), var("--color-highlight", "#1d7cf2"));
     let (button, button_text) = (var("--color-form-button", &accent), var("--color-form-button-text", "#fff"));
@@ -45,21 +45,23 @@ pub fn theme_card(tab: &Tab, code: &str) -> Result<String> {
     let icon_color = if accent.starts_with('#') { accent.replace('#', "%23") } else { "white".into() };
     let icon_url = format!("https://api.iconify.design/{}.svg?color={icon_color}", icon.replacen(':', "/", 1));
 
-    let backdrop = t["pack"]["background"]
+    let background = t["pack"]["background"]
         .as_str()
-        .filter(|u| u.starts_with("https://uploads.jailbreakchangelogs.com/") && u.bytes().all(|b| b.is_ascii_alphanumeric() || b"/:._-".contains(&b)))
-        .map(|u| format!("<style>body{{background:linear-gradient(#000000c0,#000000c0),url({u}) center/cover fixed {bg}}}.vehicles{{display:none}}</style><img src=\"{u}\" hidden>"))
+        .filter(|u| u.starts_with("https://uploads.jailbreakchangelogs.com/") && u.bytes().all(|b| b.is_ascii_alphanumeric() || b"/:._-".contains(&b)));
+    let backdrop = background
+        .map(|u| format!("<style>:root{{--backdrop:url({u})}}.vehicles{{display:none}}</style><img src=\"{u}\" hidden>"))
         .unwrap_or_default();
 
-    Ok(format!(
-        "{backdrop}<div class=\"card\" style=\"--underglow:{accent}\"><div class=\"avatar\" style=\"background:{bg};display:grid;place-items:center;outline:2px solid #ffffff14\">\
+    let card = format!(
+        "<style>:root{{--accent:{accent};--bg:{bg}}}</style>{backdrop}<div class=\"card\" style=\"--underglow:{accent}\"><div class=\"avatar\" style=\"background:{bg};display:grid;place-items:center;outline:2px solid #ffffff14\">\
          <img src=\"{}\" style=\"width:110px;height:110px\"></div><div><div class=\"name\">{}</div><div class=\"handle\">{}</div>\
          <span class=\"pill\" style=\"background:{button};color:{button_text}\">Theme {}</span></div></div>",
         escape(&icon_url),
         escape(label),
         escape(&author.map(|a| format!("by {a}")).unwrap_or_default()),
         escape(code)
-    ))
+    );
+    Ok((card, background.map(str::to_string)))
 }
 
 pub fn trade_card(tab: &Tab, code: &str) -> Result<String> {
@@ -204,7 +206,9 @@ pub fn profile_card(tab: &Tab, id: &str) -> Result<String> {
     let glow = color("underglow").map(|c| format!(" style=\"--underglow:{}\"", hex(c))).unwrap_or_default();
 
     Ok(format!(
-        "<div class=\"card\"{glow}><img class=\"avatar\" src=\"{}\"><div><div class=\"name\">{}</div><div class=\"handle\">@{}</div>{badge}</div></div>",
+        "<style>:root{{--accent:{};--accent2:{}}}</style><div class=\"card\"{glow}><img class=\"avatar\" src=\"{}\"><div><div class=\"name\">{}</div><div class=\"handle\">@{}</div>{badge}</div></div>",
+        hex(accents[0]),
+        hex(accents[accents.len() - 1]),
         escape(&avatar),
         escape(&name),
         escape(&username)
