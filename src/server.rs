@@ -17,7 +17,7 @@ use crate::{
     browser::Session,
     clickhouse,
     config::{is_discord_id, is_route, Config, Embed},
-    render::render,
+    render::{render, warm},
 };
 
 type Resp = Response<Cursor<Vec<u8>>>;
@@ -98,6 +98,9 @@ pub fn serve(cfg: Config) -> Result<()> {
             let (server, cfg, pregen) = (server.clone(), cfg.clone(), pregen.clone());
             thread::spawn(move || {
                 let mut session = Session::launch(worker).ok();
+                if let Some(s) = &session {
+                    let _ = warm(s);
+                }
                 for req in server.incoming_requests() {
                     let start = Instant::now();
                     let resp = handle(&req, &cfg, &pregen, worker, &mut session);

@@ -10,13 +10,19 @@ fn api(tab: &Tab, path: &str) -> Result<Option<Value>> {
     api_as(tab, path, None)
 }
 
+pub fn open_api(tab: &Tab) -> Result<()> {
+    const API: &str = "https://api.jailbreakchangelogs.com/";
+    if !tab.get_url().starts_with(API) {
+        anyhow::ensure!(goto(tab, API)?, "API didn't load");
+    }
+    Ok(())
+}
+
 fn api_as(tab: &Tab, path: &str, token: Option<&str>) -> Result<Option<Value>> {
-    anyhow::ensure!(goto(tab, &format!("https://api.jailbreakchangelogs.com{path}"))?, "{path} didn't load");
-    let read = match token {
-        Some(t) => format!("fetch(location.href, {{ headers: {{ Authorization: {} }} }}).then(r => r.text())", serde_json::to_string(t)?),
-        None => "document.body.innerText".into(),
-    };
-    let body = tab.evaluate(&read, token.is_some())?.value.context("empty API response")?;
+    open_api(tab)?;
+    let headers = token.map(|t| format!(", {{ headers: {{ Authorization: {} }} }}", serde_json::to_string(t).unwrap_or_default())).unwrap_or_default();
+    let read = format!("fetch({}{headers}).then(r => r.text())", serde_json::to_string(path)?);
+    let body = tab.evaluate(&read, true)?.value.context("empty API response")?;
     let v: Value = serde_json::from_str(body.as_str().unwrap_or_default()).with_context(|| format!("parsing {path}"))?;
     if !v.is_object() || v.get("detail").is_some() || v.get("error").is_some() {
         eprintln!("  no card for {path}: {v}");

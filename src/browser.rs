@@ -12,6 +12,7 @@ use headless_chrome::{protocol::cdp::Emulation, Browser, LaunchOptions, Tab};
 pub struct Session {
     _browser: Browser,
     pub tab: Arc<Tab>,
+    pub trade_tab: Arc<Tab>,
     pub tmp: PathBuf,
 }
 
@@ -27,13 +28,15 @@ impl Session {
         )?;
         let tab = browser.new_tab()?;
         tab.set_default_timeout(Duration::from_secs(60));
+        let trade_tab = browser.new_tab()?;
+        trade_tab.set_default_timeout(Duration::from_secs(60));
         tab.call_method(Emulation::SetEmulatedMedia {
             media: None,
             features: Some(vec![Emulation::MediaFeature { name: "prefers-color-scheme".into(), value: "dark".into() }]),
         })?;
         let tmp = std::env::temp_dir().join(format!("embedgen-{worker}"));
         fs::create_dir_all(&tmp)?;
-        Ok(Self { _browser: browser, tab, tmp })
+        Ok(Self { _browser: browser, tab, trade_tab, tmp })
     }
 }
 

@@ -6,7 +6,7 @@ use headless_chrome::protocol::cdp::{Emulation, Page::CaptureScreenshotFormatOpt
 use crate::{
     browser::{goto, set_viewport, settle, wait_for_content, wait_for_theme, Session},
     config::{Config, Embed},
-    profile::{profile_card, theme_card, trade_ad_card, trade_card},
+    profile::{open_api, profile_card, theme_card, trade_ad_card, trade_card},
 };
 
 const TEMPLATE: &str = include_str!("template.html");
@@ -14,15 +14,17 @@ const VEHICLE_FONT: &[u8] = include_bytes!("jbwingdings.ttf");
 
 pub fn render(s: &Session, cfg: &Config, embed: &Embed, scale: f64) -> Result<Vec<u8>> {
     let tab = &s.tab;
+    tab.activate()?;
     set_viewport(tab, 1.0)?;
     let trade = match (&embed.share, &embed.trade_ad) {
         (Some(code), _) => trade_card(tab, code)?,
         (None, Some(id)) => trade_ad_card(tab, id)?,
         (None, None) => String::new(),
     };
-    let (card, title) = if !trade.is_empty() {
-        (trade, embed.title.clone())
-    } else {
+    if !trade.is_empty() {
+        return render_trade(s, &trade, scale);
+    }
+    let (card, title) = {
         let (card, background) = match (&embed.user, &embed.theme) {
             (Some(id), _) => (profile_card(tab, id)?, None),
             (None, Some(code)) => theme_card(tab, code)?,
@@ -44,6 +46,43 @@ pub fn render(s: &Session, cfg: &Config, embed: &Embed, scale: f64) -> Result<Ve
     anyhow::ensure!(goto(tab, &format!("file:///{}", s.tmp.join("embed.html").display()))?, "template didn't load");
     tab.evaluate("Promise.all([window.layoutDone, document.fonts.ready]).then(() => true)", true).context("loading fonts")?;
     tab.capture_screenshot(CaptureScreenshotFormatOption::Png, None, None, true).context("screenshotting template")
+}
+
+pub fn warm(s: &Session) -> Result<()> {
+    open_api(&s.tab)?;
+    load_trade_template(s)
+}
+
+fn load_trade_template(s: &Session) -> Result<()> {
+    let tab = &s.trade_tab;
+    if tab.evaluate("typeof window.fit === 'function'", false)?.value != Some(true.into()) {
+        let html = TEMPLATE
+            .replace("{title}", "")
+            .replace("{subtitle}", "")
+            .replace("/* {css} */", "")
+            .replace("<!-- {card} -->", "<div class=\"trade\"></div>")
+            .replace("{seed}", &seed("/values/calculator").to_string());
+        fs::write(s.tmp.join("trade.html"), html)?;
+        fs::write(s.tmp.join("jbwingdings.ttf"), VEHICLE_FONT)?;
+        anyhow::ensure!(goto(tab, &format!("file:///{}", s.tmp.join("trade.html").display()))?, "trade template didn't load");
+    }
+    Ok(())
+}
+
+fn render_trade(s: &Session, trade: &str, scale: f64) -> Result<Vec<u8>> {
+    let tab = &s.trade_tab;
+    tab.activate()?;
+    set_viewport(tab, scale)?;
+    load_trade_template(s)?;
+    tab.evaluate(
+        &format!(
+            "(async () => {{ await window.layoutDone; document.querySelector('.trade').outerHTML = {};              await Promise.all([...document.querySelectorAll('.trade img')].map(i => i.decode().catch(() => {{}}))); await document.fonts.ready; fit(); return true }})()",
+            serde_json::to_string(trade)?
+        ),
+        true,
+    )
+    .context("swapping trade")?;
+    tab.capture_screenshot(CaptureScreenshotFormatOption::Png, None, None, true).context("screenshotting trade")
 }
 
 fn screenshot_route(s: &Session, cfg: &Config, embed: &Embed, background: Option<&str>) -> Result<String> {
